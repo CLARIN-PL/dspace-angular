@@ -182,10 +182,10 @@ test('hung work retains its slot after the HTTP deadline and blocks duplicate wo
   const f = await fixture(t, {maxConcurrentRenders: 1, renderTimeoutMs: 35,
     render: (_req, _res, done) => {complete = done;},
   });
-  assert.equal((await f.request(item)).status, 503);
+  assert.equal((await f.request(item)).text, 'CSR');
   assert.equal(f.runtime.statistics().render.active, 1);
   assert.equal(f.runtime.isStalled(), true);
-  assert.equal((await f.request('/home')).status, 503);
+  assert.equal((await f.request('/home')).text, 'CSR');
   assert.equal(f.calls(), 1);
   assert.equal((await fetch(f.origin + '/app/live')).status, 200);
   complete(null, 'too late');
@@ -198,8 +198,12 @@ test('parallel requests cannot start a second render for the same cache key', as
   const f = await fixture(t, {render: (_req, _res, done) => setTimeout(() => done(null, 'OK'), 40)});
   const responses = await Promise.all(Array.from({length: 12}, () => f.request(item)));
   assert.equal(f.calls(), 1);
-  assert.equal(responses.filter(r => r.status === 200).length, 1);
-  assert(responses.filter(r => r.status === 503).every(r => r.headers.get('retry-after') === '1'));
+  assert.equal(responses.filter(r => r.status === 200).length, 12);
+  assert.equal(responses.filter(r => r.text === 'OK').length, 1);
+  const shells = responses.filter(r => r.text === 'CSR');
+  assert.equal(shells.length, 11);
+  assert(shells.every(r => r.headers.get('cache-control') === 'no-store'));
+  assert(shells.every(r => !r.headers.has('retry-after')));
   assert.equal(f.runtime.statistics().render.active, 0);
 });
 
@@ -218,6 +222,8 @@ test('client disconnect does not cache abandoned HTML and late completion releas
   await pending;
   await delay(20);
   assert.equal(f.runtime.statistics().render.active, 1, 'abandoned work is still running');
+  assert.equal((await f.request(item)).text, 'CSR', 'a retry can bootstrap while the abandoned render finishes');
+  assert.equal(f.calls(), 1, 'a retry must not start duplicate SSR work');
   complete(null, 'abandoned HTML');
   assert.equal(f.runtime.statistics().render.active, 0);
   assert.equal(f.runtime.statistics().botCache.entries, 0);
@@ -292,4 +298,25 @@ test('RenderGate rejects invalid resource limits and finishes each job once', ()
   assert.equal(lease.finish(), true);
   assert.equal(lease.finish(), false);
   assert.equal(gate.statistics().active, 0);
+});
+
+
+test('retired theme assets bypass SSR while legacy bitstreams retain their route', async t => {
+  const f = await fixture(t);
+  for (const path of ['/themes/ClarinPlTheme/images/licenses/by.png', '/themes/ClarinPlHomeTheme/lib/images/cite.png']) {
+    assert.equal((await f.request(path)).status, 404);
+  }
+  assert.equal(f.calls(), 0);
+  assert.match((await f.request('/bitstream/handle/11321/222/example.txt')).text, /^SSR:/);
+});
+
+test('crawler deadlines and saturation stay retryable without releasing hung work', async t => {
+  const f = await fixture(t, {maxConcurrentRenders: 1, renderTimeoutMs: 25, render: () => {}});
+  for (const path of [item, '/home']) {
+    const r = await f.request(path, {headers: {'User-Agent': 'Googlebot'}});
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get('retry-after'), '1');
+  }
+  assert.equal(f.calls(), 1);
+  assert.equal(f.runtime.statistics().render.active, 1);
 });

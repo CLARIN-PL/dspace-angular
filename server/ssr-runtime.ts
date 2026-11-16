@@ -168,7 +168,9 @@ export class SsrPageRuntime {
   }
 
   handle = (req: Request, res: Response) => {
-    if (isScannerPath(req.path)) {
+    // Retired DSpace 5 theme assets must not consume an Angular render slot.
+    // Do not match arbitrary extensions: legacy bitstream URLs also have them.
+    if (isScannerPath(req.path) || /^\/themes(?:\/|$)/i.test(req.path)) {
       res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
       return;
     }
@@ -194,11 +196,10 @@ export class SsrPageRuntime {
     }
 
     const lease = this.gate.start(key, this.timeoutMs, () => {
-      this.options.warn?.('SSR response deadline exceeded; outstanding work remains counted');
-      this.unavailable(res);
+      this.fallback(req, res, 'deadline');
     });
     if (!lease) {
-      this.unavailable(res);
+      this.fallback(req, res, 'busy-or-duplicate');
       return;
     }
     const complete = (error: any, html?: string) => {
@@ -250,6 +251,24 @@ export class SsrPageRuntime {
   isStalled(): boolean {
     const state = this.gate.statistics();
     return state.expiredActive === state.maximum;
+  }
+
+  private fallback(req: Request, res: Response, reason: string) {
+    if (res.headersSent || res.destroyed) {
+      return;
+    }
+    // Never log query strings, cookies, or credentials.
+    this.options.warn?.(`SSR fallback (${reason}): ${req.path}; ${JSON.stringify(this.gate.statistics())}`);
+    if (isbot(req.get('user-agent') || '')) {
+      this.unavailable(res);
+      return;
+    }
+    // Browsers can bootstrap Angular without SSR. Do not cache this shell or
+    // release outstanding SSR work early: that would defeat the resource cap.
+    res.status(200).set('Cache-Control', 'no-store');
+    res.removeHeader('Retry-After');
+    res.removeHeader('Location');
+    this.options.renderClient(req, res);
   }
 
   private unavailable(res: Response) {
