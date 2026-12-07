@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh CLARIN-PL OAI metadata hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+Unit=clarin-dspace-oai-import.service
+
+[Install]
+WantedBy=timers.target

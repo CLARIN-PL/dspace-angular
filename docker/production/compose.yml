@@ -159,7 +159,7 @@ services:
       - -c
       - |
         rm -f /dspace/handle-server/txns/lock
-        exec java $${JAVA_OPTS_HANDLE:--Xmx256m} \
+        exec java $${JAVA_OPTS_HANDLE:--Xms128m -Xmx1g} \
           -classpath "$$(/dspace/bin/dspace classpath)" \
           -Ddspace.log.init.disable=true \
           -Dlog4j2.configurationFile=log4j2-handle-plugin.xml \

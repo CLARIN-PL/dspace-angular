@@ -179,3 +179,35 @@ recommended schedule are in [`B-CENTRE-ACCEPTANCE.md`](./B-CENTRE-ACCEPTANCE.md)
 The reproducible DSpace 5 to 7 procedure, source audit and exact commands are in
 [`MIGRATION.md`](./MIGRATION.md). The importer registers files already present
 in `DSPACE_ASSETSTORE_PATH`; it does not copy the 637 GB assetstore.
+
+### Refreshing OAI metadata
+
+Install `clarin-dspace-oai-import.service` and `clarin-dspace-oai-import.timer`
+in `/etc/systemd/system/`, run `systemctl daemon-reload`, then
+`systemctl enable --now clarin-dspace-oai-import.timer`. The hourly job runs
+incremental `oai import`, which also invalidates cached OAI responses. It does
+not clear the index. Inspect failures with
+`journalctl -u clarin-dspace-oai-import.service`.
+
+After changing bundles or files with administrative scripts, update the item's
+last-modified date through `ItemService.updateLastModified` before committing.
+Otherwise incremental harvesters may keep the previous file list. If an import
+was missed and newer records have already been indexed, explicitly refresh the
+affected items' modification dates before importing; the index uses its newest
+item timestamp as the incremental boundary. Use the same flock lock for manual
+imports to prevent overlap with the timer.
+
+For routes whose `/server` prefix was removed by the institutional proxy,
+forward `/server$request_uri` to preserve escaped filename characters and the
+query string. Do not construct variable `proxy_pass` URLs from decoded `$uri`.
+
+The Handle JVM defaults to `-Xms128m -Xmx1g`. The previous 256 MB heap could
+exhaust memory while resolving handles for large resources through the DSpace
+plugin, producing HTTP 500 and native protocol errors. A Handle-only restart
+is sufficient for this configuration change; verify both the local Handle API
+and `hdl.handle.net` afterwards.
+
+Run `python3 docker/production/test-proxy-paths.py` from the repository root to
+check encoded paths and query strings against an isolated Nginx/upstream pair.
+It requires the locally available `nginx:1.30.5-alpine` and
+`node:22.23.4-alpine` Docker images and removes its temporary containers.

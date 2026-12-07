@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh CLARIN-PL DSpace OAI metadata incrementally
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/clarin-pl-dspace/dspace-angular/docker/production
+ExecStart=/usr/bin/flock -n /run/lock/clarin-dspace-oai-import.lock /usr/bin/docker compose --env-file .env -f compose.yml exec -T dspace /dspace/bin/dspace oai import
+TimeoutStartSec=45min
+Nice=10
